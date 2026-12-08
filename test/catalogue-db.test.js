@@ -487,6 +487,33 @@ test('list filters, search and facets work', async t => {
     assert.equal(facets.tabs.length, 9);
 });
 
+test('product heading filters combine and include the full updated day in IST', async t => {
+    if (!available) return t.skip('no test database');
+    const o = await owner();
+    const first = await addProduct(o, 'day start', sample('DAY START'));
+    const last = await addProduct(o, 'day end', sample('DAY END'));
+    const next = await addProduct(o, 'next day', sample('NEXT DAY'));
+    const other = await addProduct(o, 'other grid', sample('OTHER GRID', { listing_page: 'nonchemical', listing_tab: 'pgpr' }), 'nonchemical');
+    for (const [id, time] of [[first, '2026-12-07T18:30:00Z'], [last, '2026-12-08T18:29:59.999Z'], [next, '2026-12-08T18:30:00Z'], [other, '2026-12-08T00:00:00Z']]) {
+        await db.query('UPDATE products SET updated_at = $2 WHERE id = $1', [id, time]);
+    }
+    await addProduct(o, 'not listed', sample('NOT LISTED', { listing_page: null, listing_tab: null }));
+    const unlisted = await o.get('products', { listing: 'none' });
+    assert.deepEqual(unlisted.body.items.map(item => item.productId), ['not listed']);
+    const filters = { listing: 'chemicals', from: '2026-12-08', to: '2026-12-08', category: 'Herbicide', status: 'draft', tab: 'herbicide', q: 'DAY' };
+    const result = await o.get('products', { ...filters, pageSize: '1' });
+    assert.equal(result.statusCode, 200);
+    assert.equal(result.body.total, 2, 'filters count all matches before pagination');
+    assert.equal(result.body.items.length, 1);
+    const second = await o.get('products', { ...filters, pageSize: '1', page: '2' });
+    assert.deepEqual([result.body.items[0].productId, second.body.items[0].productId].sort(), ['day end', 'day start']);
+    const bio = await o.get('products', { listing: 'nonchemical', tab: 'pgpr' });
+    assert.deepEqual(bio.body.items.map(item => item.productId), ['other grid']);
+    for (const bad of [{ listing: 'unknown' }, { from: '2026-02-30' }, { to: 'invalid' }, { from: '2026-12-09', to: '2026-12-08' }]) {
+        assert.equal((await o.get('products', bad)).statusCode, 400);
+    }
+});
+
 test('the preview shows the saved draft, including an image that is not public yet', async t => {
     if (!available) return t.skip('no test database');
     const o = await owner();

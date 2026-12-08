@@ -297,6 +297,114 @@
         });
     }
 
+    function columnFilters() {
+        var openMenu = null;
+
+        function closeMenu() {
+            if (!openMenu) return;
+            openMenu.menu.remove();
+            openMenu.button.setAttribute('aria-expanded', 'false');
+            document.removeEventListener('mousedown', clickOutside, true);
+            document.removeEventListener('touchstart', clickOutside, true);
+            window.removeEventListener('scroll', placeMenu, true);
+            window.removeEventListener('resize', placeMenu);
+            openMenu = null;
+        }
+        function clickOutside(event) {
+            if (openMenu && !openMenu.menu.contains(event.target) && !openMenu.button.contains(event.target)) closeMenu();
+        }
+        function placeMenu() {
+            if (!openMenu) return;
+            var place = openMenu.button.getBoundingClientRect();
+            var menu = openMenu.menu;
+            menu.style.top = Math.round(Math.min(place.bottom + 4, Math.max(8, window.innerHeight - menu.offsetHeight - 8))) + 'px';
+            menu.style.left = Math.round(Math.max(8, Math.min(place.left, window.innerWidth - menu.offsetWidth - 8))) + 'px';
+        }
+
+        function headingFilter(label, valueText, active, build) {
+            var button = el('button', {
+                type: 'button', class: 'column-filter' + (active ? ' active' : ''), 'aria-haspopup': 'dialog', 'aria-expanded': 'false',
+                'aria-label': label + (valueText ? ': ' + valueText : '') + '. Filter by ' + label
+            }, [
+                el('span', { class: 'column-filter-label' }, [label, el('span', { class: 'column-filter-arrow', 'aria-hidden': 'true', text: ' ▾' })]),
+                valueText ? el('span', { class: 'column-filter-value', text: valueText, title: valueText }) : ''
+            ]);
+            button.addEventListener('click', function () {
+                if (openMenu && openMenu.button === button) { closeMenu(); return; }
+                closeMenu();
+                var menu = el('div', { class: 'column-filter-menu', role: 'dialog', 'aria-label': 'Filter by ' + label });
+                build(menu);
+                menu.addEventListener('keydown', function (event) {
+                    if (event.key === 'Escape') { event.preventDefault(); closeMenu(); button.focus(); return; }
+                    var items = Array.prototype.slice.call(menu.querySelectorAll('.column-filter-option'));
+                    var at = items.indexOf(document.activeElement);
+                    if (at < 0) return;
+                    if (event.key === 'ArrowDown') { event.preventDefault(); items[Math.min(at + 1, items.length - 1)].focus(); }
+                    else if (event.key === 'ArrowUp') { event.preventDefault(); items[Math.max(at - 1, 0)].focus(); }
+                });
+                menu.addEventListener('focusout', function (event) {
+                    if (event.relatedTarget && !menu.contains(event.relatedTarget) && event.relatedTarget !== button) closeMenu();
+                });
+                document.body.appendChild(menu);
+                button.setAttribute('aria-expanded', 'true');
+                openMenu = { button: button, menu: menu };
+                placeMenu();
+                document.addEventListener('mousedown', clickOutside, true);
+                document.addEventListener('touchstart', clickOutside, true);
+                window.addEventListener('scroll', placeMenu, true);
+                window.addEventListener('resize', placeMenu);
+                var focus = menu.querySelector('input:not([disabled]), select, [aria-checked="true"], [aria-pressed="true"]') || menu.querySelector('.column-filter-option');
+                if (focus) focus.focus();
+            });
+            return button;
+        }
+
+        return { heading: headingFilter, close: closeMenu };
+    }
+
+    function dateColumnMenu(menu, state, setFilter) {
+        var preset = el('select', { 'aria-label': 'Date range' }, [
+            el('option', { value: 'today', text: 'Today' }), el('option', { value: '7', text: 'Last 7 days' }),
+            el('option', { value: '30', text: 'Last 30 days' }), el('option', { value: 'all', text: 'All dates' }),
+            el('option', { value: 'custom', text: 'Custom range' })
+        ]);
+        var fromInput = el('input', { type: 'date', value: state.from });
+        var toInput = el('input', { type: 'date', value: state.to });
+        var show = el('button', { type: 'submit', class: 'primary', text: 'Show' });
+        var problem = el('p', { class: 'error', role: 'alert', hidden: true });
+        preset.value = !state.from && !state.to ? 'all' : presetFor(state.from, state.to);
+        function sync() {
+            var custom = preset.value === 'custom';
+            fromInput.disabled = toInput.disabled = show.disabled = !custom;
+            if (preset.value === 'all') { fromInput.value = toInput.value = ''; }
+            else if (!custom) {
+                var range = presetRange(preset.value);
+                fromInput.value = range.from;
+                toInput.value = range.to;
+            }
+        }
+        preset.addEventListener('change', function () {
+            sync();
+            if (preset.value === 'custom') { fromInput.focus(); return; }
+            setFilter({ from: fromInput.value, to: toInput.value });
+        });
+        var form = el('form', { class: 'column-filter-form' }, [
+            el('label', {}, ['Dates', preset]),
+            el('label', {}, ['From', fromInput]),
+            el('label', {}, ['To', toInput]),
+            el('div', { class: 'buttons' }, [show]),
+            problem
+        ]);
+        form.addEventListener('submit', function (event) {
+            event.preventDefault();
+            if (!fromInput.value || !toInput.value) { problem.textContent = 'Choose both dates.'; problem.hidden = false; return; }
+            if (fromInput.value > toInput.value) { problem.textContent = 'Choose a start date that is not after the end date.'; problem.hidden = false; return; }
+            setFilter({ from: fromInput.value, to: toInput.value });
+        });
+        sync();
+        menu.appendChild(form);
+    }
+
     // ---- date filter shared by Overview and Enquiries ------------------------
 
     function dateFilter(from, to, onApply) {
@@ -811,66 +919,9 @@
             // Each heading is a button that opens a small panel under it: a list to choose from (with how many enquiries
             // each choice shows), a search box, or the dates. The panel is placed on the page, not in the table, so the
             // table's rounded corners never cut it off. On a phone the headings show as a row of buttons above the cards.
-            var openMenu = null;
-
-            function closeMenu() {
-                if (!openMenu) return;
-                openMenu.menu.remove();
-                openMenu.button.setAttribute('aria-expanded', 'false');
-                document.removeEventListener('mousedown', clickOutside, true);
-                document.removeEventListener('touchstart', clickOutside, true);
-                window.removeEventListener('scroll', placeMenu, true);
-                window.removeEventListener('resize', placeMenu);
-                openMenu = null;
-            }
-            function clickOutside(event) {
-                if (openMenu && !openMenu.menu.contains(event.target) && !openMenu.button.contains(event.target)) closeMenu();
-            }
-            function placeMenu() {
-                if (!openMenu) return;
-                var place = openMenu.button.getBoundingClientRect();
-                var menu = openMenu.menu;
-                menu.style.top = Math.round(Math.min(place.bottom + 4, Math.max(8, window.innerHeight - menu.offsetHeight - 8))) + 'px';
-                menu.style.left = Math.round(Math.max(8, Math.min(place.left, window.innerWidth - menu.offsetWidth - 8))) + 'px';
-            }
-
-            function headingFilter(label, valueText, active, build) {
-                var button = el('button', {
-                    type: 'button', class: 'column-filter' + (active ? ' active' : ''), 'aria-haspopup': 'dialog', 'aria-expanded': 'false',
-                    'aria-label': label + (valueText ? ': ' + valueText : '') + '. Filter by ' + label
-                }, [
-                    el('span', { class: 'column-filter-label' }, [label, el('span', { class: 'column-filter-arrow', 'aria-hidden': 'true', text: ' ▾' })]),
-                    valueText ? el('span', { class: 'column-filter-value', text: valueText, title: valueText }) : ''
-                ]);
-                button.addEventListener('click', function () {
-                    if (openMenu && openMenu.button === button) { closeMenu(); return; }
-                    closeMenu();
-                    var menu = el('div', { class: 'column-filter-menu', role: 'dialog', 'aria-label': 'Filter by ' + label });
-                    build(menu);
-                    menu.addEventListener('keydown', function (event) {
-                        if (event.key === 'Escape') { event.preventDefault(); closeMenu(); button.focus(); return; }
-                        var items = Array.prototype.slice.call(menu.querySelectorAll('.column-filter-option'));
-                        var at = items.indexOf(document.activeElement);
-                        if (at < 0) return;
-                        if (event.key === 'ArrowDown') { event.preventDefault(); items[Math.min(at + 1, items.length - 1)].focus(); }
-                        else if (event.key === 'ArrowUp') { event.preventDefault(); items[Math.max(at - 1, 0)].focus(); }
-                    });
-                    menu.addEventListener('focusout', function (event) {
-                        if (event.relatedTarget && !menu.contains(event.relatedTarget) && event.relatedTarget !== button) closeMenu();
-                    });
-                    document.body.appendChild(menu);
-                    button.setAttribute('aria-expanded', 'true');
-                    openMenu = { button: button, menu: menu };
-                    placeMenu();
-                    document.addEventListener('mousedown', clickOutside, true);
-                    document.addEventListener('touchstart', clickOutside, true);
-                    window.addEventListener('scroll', placeMenu, true);
-                    window.addEventListener('resize', placeMenu);
-                    var focus = menu.querySelector('input:not([disabled]), select, [aria-checked="true"]') || menu.querySelector('.column-filter-option');
-                    if (focus) focus.focus();
-                });
-                return button;
-            }
+            var filters = columnFilters();
+            var headingFilter = filters.heading;
+            var closeMenu = filters.close;
 
             // A list of values with counts. Choosing a form other than Recruitment also drops the Applied for choice.
             function listMenu(menu, options, key) {
@@ -916,48 +967,7 @@
             }
 
             // Today, Last 7 days and Last 30 days apply at once; a custom range applies with Show.
-            function dateMenu(menu) {
-                var preset = el('select', { 'aria-label': 'Date range' }, [
-                    el('option', { value: 'today', text: 'Today' }), el('option', { value: '7', text: 'Last 7 days' }),
-                    el('option', { value: '30', text: 'Last 30 days' }), el('option', { value: 'all', text: 'All dates' }),
-                    el('option', { value: 'custom', text: 'Custom range' })
-                ]);
-                var fromInput = el('input', { type: 'date', value: state.from });
-                var toInput = el('input', { type: 'date', value: state.to });
-                var show = el('button', { type: 'submit', class: 'primary', text: 'Show' });
-                var problem = el('p', { class: 'error', role: 'alert', hidden: true });
-                preset.value = !state.from && !state.to ? 'all' : presetFor(state.from, state.to);
-                function sync() {
-                    var custom = preset.value === 'custom';
-                    fromInput.disabled = toInput.disabled = show.disabled = !custom;
-                    if (preset.value === 'all') { fromInput.value = toInput.value = ''; }
-                    else if (!custom) {
-                        var range = presetRange(preset.value);
-                        fromInput.value = range.from;
-                        toInput.value = range.to;
-                    }
-                }
-                preset.addEventListener('change', function () {
-                    sync();
-                    if (preset.value === 'custom') { fromInput.focus(); return; }
-                    setFilter({ from: fromInput.value, to: toInput.value });
-                });
-                var form = el('form', { class: 'column-filter-form' }, [
-                    el('label', {}, ['Dates', preset]),
-                    el('label', {}, ['From', fromInput]),
-                    el('label', {}, ['To', toInput]),
-                    el('div', { class: 'buttons' }, [show]),
-                    problem
-                ]);
-                form.addEventListener('submit', function (event) {
-                    event.preventDefault();
-                    if (!fromInput.value || !toInput.value) { problem.textContent = 'Choose both dates.'; problem.hidden = false; return; }
-                    if (fromInput.value > toInput.value) { problem.textContent = 'Choose a start date that is not after the end date.'; problem.hidden = false; return; }
-                    setFilter({ from: fromInput.value, to: toInput.value });
-                });
-                sync();
-                menu.appendChild(form);
-            }
+            function dateMenu(menu) { dateColumnMenu(menu, state, setFilter); }
 
             // The position a recruitment applicant applied for, and their résumé.
             function appliedForCell(item) {
@@ -1479,53 +1489,107 @@
             var liveBox = el('div', {});
             main.appendChild(liveBox);
 
+            var state = {};
+            var keys = ['catalogue', 'status', 'category', 'listing', 'tab', 'q', 'from', 'to'];
+            keys.forEach(function (key) { state[key] = params.get(key) || ''; });
+            var latestLoad = 0;
+            var filters = columnFilters();
             var facetData = null;
             var results = el('div', {});
-            var filterBox = el('form', { class: 'filters' });
+            var filterBox = el('div', { class: 'range-note', role: 'status' });
             main.appendChild(filterBox);
             main.appendChild(results);
 
-            function options(list, current) {
-                return [el('option', { value: '', text: 'All' })].concat(list.map(function (item) {
-                    var node = el('option', { value: item[0], text: item[1] });
-                    return node;
-                }));
-            }
+            var statusOptions = [
+                ['draft', 'Draft (never published)'], ['published', 'Published'], ['archived', 'Archived'],
+                ['changes', 'Published, with unpublished changes'], ['decision', 'Decision needed (from the import)']
+            ];
 
-            function buildFilters() {
-                var catalogueSelect = el('select', { name: 'catalogue' }, options([['chemical', 'Chemical'], ['nonchemical', 'Non-chemical']]));
-                var statusSelect = el('select', { name: 'status' }, options([
-                    ['draft', 'Draft (never published)'], ['published', 'Published'], ['archived', 'Archived'],
-                    ['changes', 'Published, with unpublished changes'], ['decision', 'Decision needed (from the import)']
-                ]));
-                var categories = {};
-                facetData.categories.forEach(function (row) { categories[row.category] = true; });
-                var categorySelect = el('select', { name: 'category' }, options(Object.keys(categories).sort().map(function (name) { return [name, name]; })));
-                var tabSelect = el('select', { name: 'tab' }, options(facetData.tabs.map(function (tab) { return [tab.key, LISTING_LABELS[tab.listing_page] + ': ' + tab.label]; })));
-                var search = el('input', { type: 'search', name: 'q', placeholder: 'Name or ID' });
-                catalogueSelect.value = params.get('catalogue') || '';
-                statusSelect.value = params.get('status') || '';
-                categorySelect.value = params.get('category') || '';
-                tabSelect.value = params.get('tab') || '';
-                search.value = params.get('q') || '';
-                [catalogueSelect, statusSelect, categorySelect, tabSelect].forEach(function (select) {
-                    select.addEventListener('change', function () { page = 1; load(); });
-                });
-                clear(filterBox);
-                [['Catalogue', catalogueSelect], ['Status', statusSelect], ['Category', categorySelect], ['Tab', tabSelect], ['Search', search]].forEach(function (pair) {
-                    filterBox.appendChild(el('label', {}, [pair[0], pair[1]]));
-                });
-                filterBox.appendChild(el('div', { class: 'actions' }, [el('button', { type: 'submit', class: 'primary', text: 'Search' }), el('a', { class: 'button', href: '/admin/products', text: 'Reset' })]));
-                filterBox.onsubmit = function (event) { event.preventDefault(); page = 1; load(); };
+            function setFilter(change) {
+                filters.close();
+                Object.assign(state, change);
+                page = 1;
+                load();
             }
 
             function formQuery() {
                 var query = new URLSearchParams();
-                ['catalogue', 'status', 'category', 'tab', 'q'].forEach(function (name) {
-                    var node = filterBox.elements[name];
-                    if (node && node.value.trim()) query.set(name, node.value.trim());
-                });
+                keys.forEach(function (key) { if (state[key]) query.set(key, state[key]); });
                 return query;
+            }
+
+            function showFilters() {
+                clear(filterBox);
+                keys.forEach(function (key) {
+                    if (!state[key]) return;
+                    var label = key === 'q' ? 'Product' : key.charAt(0).toUpperCase() + key.slice(1);
+                    var chip = el('button', { type: 'button', class: 'filter-chip', text: label + ': ' + state[key] + ' ×', 'aria-label': 'Remove ' + label + ' filter' });
+                    chip.addEventListener('click', function () {
+                        var change = {}; change[key] = '';
+                        setFilter(change);
+                    });
+                    filterBox.appendChild(chip);
+                });
+                if (formQuery().toString()) filterBox.appendChild(el('a', { class: 'clear-filters', href: '/admin/products', text: 'Clear all filters' }));
+                filterBox.hidden = !filterBox.firstChild;
+            }
+
+            function listMenu(menu, key, options) {
+                [['', 'All']].concat(options).forEach(function (option) {
+                    var button = el('button', { type: 'button', class: 'column-filter-option', 'aria-pressed': String(state[key] === option[0]), text: option[1] });
+                    button.addEventListener('click', function () {
+                        var change = {}; change[key] = option[0];
+                        if (key === 'listing') change.tab = '';
+                        setFilter(change);
+                    });
+                    menu.appendChild(button);
+                });
+            }
+
+            function productMenu(menu) {
+                var input = el('input', { type: 'search', value: state.q, placeholder: 'Name or ID', maxlength: 100, 'aria-label': 'Search by product name or ID' });
+                var clearSearch = el('button', { type: 'button', text: 'Clear' });
+                clearSearch.addEventListener('click', function () { setFilter({ q: '' }); });
+                var form = el('form', { class: 'column-filter-form' }, [input, el('div', { class: 'buttons' }, [
+                    el('button', { type: 'submit', class: 'primary', text: 'Search' }), clearSearch
+                ])]);
+                form.addEventListener('submit', function (event) { event.preventDefault(); setFilter({ q: input.value.trim() }); });
+                menu.appendChild(form);
+            }
+
+            function listingMenu(menu) {
+                listMenu(menu, 'listing', Object.keys(LISTING_LABELS).map(function (key) { return [key, LISTING_LABELS[key]]; }).concat([['none', 'Not listed']]));
+                var tabs = facetData.tabs.filter(function (tab) { return !state.listing || tab.listing_page === state.listing; });
+                var select = el('select', { 'aria-label': 'Listing tab' }, [el('option', { value: '', text: 'All tabs' })].concat(tabs.map(function (tab, index) {
+                    return el('option', { value: String(index), text: LISTING_LABELS[tab.listing_page] + ': ' + tab.label });
+                })));
+                var selected = tabs.findIndex(function (tab) { return tab.key === state.tab && (!state.listing || tab.listing_page === state.listing); });
+                select.value = selected < 0 ? '' : String(selected);
+                select.addEventListener('change', function () {
+                    var tab = tabs[Number(select.value)];
+                    setFilter(select.value === '' ? { tab: '' } : { listing: tab.listing_page, tab: tab.key });
+                });
+                if (state.listing !== 'none') menu.appendChild(el('div', { class: 'column-filter-form' }, [el('label', {}, ['Tab', select])]));
+            }
+
+            function headings() {
+                var categories = Array.from(new Set(facetData.categories.map(function (row) { return row.category; }))).sort();
+                var chosenStatus = statusOptions.find(function (option) { return option[0] === state.status; });
+                var listingLabel = state.listing === 'none' ? 'Not listed' : LISTING_LABELS[state.listing] || '';
+                if (state.tab) {
+                    var tab = facetData.tabs.find(function (tab) { return tab.key === state.tab && (!state.listing || tab.listing_page === state.listing); });
+                    listingLabel = tab ? listingText(tab.listing_page, tab.key, facetData.tabs) : state.tab;
+                }
+                return [
+                    filters.heading('Product', state.q, Boolean(state.q), productMenu),
+                    filters.heading('Catalogue', CATALOGUE_LABELS[state.catalogue] || state.catalogue, Boolean(state.catalogue), function (menu) {
+                        listMenu(menu, 'catalogue', [['chemical', 'Chemical'], ['nonchemical', 'Non-chemical']]);
+                    }),
+                    filters.heading('Category', state.category, Boolean(state.category), function (menu) { listMenu(menu, 'category', categories.map(function (name) { return [name, name]; })); }),
+                    filters.heading('Listing', listingLabel, Boolean(state.listing || state.tab), listingMenu),
+                    filters.heading('Status', chosenStatus ? chosenStatus[1] : state.status, Boolean(state.status), function (menu) { listMenu(menu, 'status', statusOptions); }),
+                    filters.heading('Updated', [state.from, state.to].filter(Boolean).join(' – '), Boolean(state.from || state.to), function (menu) { dateColumnMenu(menu, state, setFilter); })
+                ];
             }
 
             function renderLive() {
@@ -1562,12 +1626,14 @@
                     if (!result.ok) { showError(results, result.data.message || 'The product list could not be loaded.', loadFacets); return; }
                     facetData = result.data;
                     renderLive();
-                    buildFilters();
                     load();
                 });
             }
 
             function load() {
+                filters.close();
+                var loadId = ++latestLoad;
+                showFilters();
                 var query = formQuery();
                 var shown = new URLSearchParams(query);
                 if (page > 1) shown.set('page', String(page));
@@ -1575,6 +1641,7 @@
                 query.set('page', String(page));
                 clear(results).appendChild(el('p', { class: 'note', text: 'Loading…' }));
                 api('products?' + query.toString()).then(function (result) {
+                    if (loadId !== latestLoad) return;
                     if (!result.ok) { showError(results, result.data.message || 'The products could not be loaded.', load); return; }
                     render(result.data);
                 });
@@ -1582,10 +1649,6 @@
 
             function render(data) {
                 clear(results);
-                if (!data.items.length) {
-                    results.appendChild(el('div', { class: 'card' }, [el('p', { class: 'note', text: 'No products match these filters.' })]));
-                    return;
-                }
                 var body = el('tbody');
                 data.items.forEach(function (item) {
                     body.appendChild(el('tr', {}, [
@@ -1597,10 +1660,15 @@
                         el('td', { 'data-label': 'Updated', text: formatTime(item.updatedAt) })
                     ]));
                 });
-                results.appendChild(el('table', {}, [
-                    el('thead', {}, [el('tr', {}, ['Product', 'Catalogue', 'Category', 'Listing', 'Status', 'Updated'].map(function (heading) { return el('th', { scope: 'col', text: heading }); }))]),
+                if (!data.items.length) body.appendChild(el('tr', {}, [el('td', { colspan: 6, class: 'empty-cell' }, [
+                    el('p', { class: 'note', text: 'No products match these filters.' }),
+                    el('a', { class: 'button', href: '/admin/products', text: 'Clear all filters' })
+                ])]));
+                results.appendChild(el('table', { class: 'inbox-table products-table' }, [
+                    el('thead', {}, [el('tr', {}, headings().map(function (heading) { return el('th', { scope: 'col', class: 'filter-heading' }, [heading]); }))]),
                     body
                 ]));
+                if (!data.items.length) return;
                 var first = (data.page - 1) * data.pageSize + 1;
                 var last = first + data.items.length - 1;
                 var prev = el('button', { type: 'button', text: 'Previous', disabled: data.page <= 1 });

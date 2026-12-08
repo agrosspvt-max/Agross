@@ -236,7 +236,7 @@ details.management[open] > summary::before { transform: rotate(90deg); }
 .column-filter-menu { position: fixed; z-index: 40; min-width: 220px; max-width: min(360px, calc(100vw - 16px)); max-height: 60vh; overflow: auto; background: var(--card); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 24px rgba(16, 24, 40, .14); padding: .3rem; display: grid; }
 .column-filter-option { display: flex; justify-content: space-between; align-items: center; gap: 1rem; border: 0; background: none; text-align: left; padding: .45rem .6rem; border-radius: 6px; font: inherit; color: var(--ink); cursor: pointer; }
 .column-filter-option:hover, .column-filter-option:focus-visible { background: #f1f5f4; outline: none; }
-.column-filter-option[aria-checked="true"] { background: #e3f3ee; color: var(--green-dark); font-weight: 600; }
+.column-filter-option[aria-checked="true"], .column-filter-option[aria-pressed="true"] { background: #e3f3ee; color: var(--green-dark); font-weight: 600; }
 .column-filter-option .count { color: var(--muted); font-size: .85rem; font-weight: 400; }
 .column-filter-menu .note { margin: .4rem .6rem; }
 
